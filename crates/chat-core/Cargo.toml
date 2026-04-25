@@ -1,0 +1,14 @@
+[package]
+name = "chat-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pure domain types and persistence for the chat module: conversations, messages, JSON-RPC types."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+rusqlite = { workspace = true }
+uuid = { workspace = true }
