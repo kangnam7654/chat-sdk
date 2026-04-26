@@ -1,0 +1,13 @@
+[package]
+name = "chat-agent"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Persistent CLI agent session manager: spawns Claude Code / Codex CLI as long-running subprocesses, parses their stream-json output into rich semantic events (tool use, permissions, subagents, hooks), and exposes them through a transport-agnostic AgentEventSink."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { version = "1", features = ["process", "io-util", "sync", "rt", "macros"] }
