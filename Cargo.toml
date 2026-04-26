@@ -15,3 +15,8 @@ serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 thiserror = "2"
+# Shared LLM SDK — provides cli_utils (binary resolution, PATH building,
+# prompt sanitization) used by chat-agent's CLI subprocess spawning, and
+# is available for any future non-agent LLM call (title generation,
+# summarization, etc.) across the workspace.
+llm-router = { git = "https://github.com/kangnam7654/llm-router", tag = "v0.4.1" }

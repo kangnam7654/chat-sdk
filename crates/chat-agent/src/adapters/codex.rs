@@ -95,7 +95,10 @@ impl CliAdapter for CodexAdapter {
 
     fn build_command(&self, working_dir: &Path) -> Command {
         // Codex CLI is one-shot: `codex exec --json "<prompt>"`
-        let mut cmd = Command::new("codex");
+        // Use llm-router's resolver so we find `codex` even when launched
+        // from a Tauri/Electron GUI context (where $PATH lacks Homebrew etc.).
+        let mut cmd = Command::new(llm_router::cli_utils::resolve_binary("codex"));
+        cmd.env("PATH", llm_router::cli_utils::build_path_env());
         cmd.arg("exec");
         cmd.arg("--json");
         cmd.current_dir(working_dir);

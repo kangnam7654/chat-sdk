@@ -291,7 +291,10 @@ impl CliManager {
             });
         }
 
-        let output = tokio::process::Command::new(&version_cmd[0])
+        let output = tokio::process::Command::new(
+                llm_router::cli_utils::resolve_binary(&version_cmd[0]),
+            )
+            .env("PATH", llm_router::cli_utils::build_path_env())
             .args(&version_cmd[1..])
             .output()
             .await;
@@ -300,6 +303,7 @@ impl CliManager {
             Ok(out) if out.status.success() => {
                 let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 let which_output = tokio::process::Command::new("which")
+                    .env("PATH", llm_router::cli_utils::build_path_env())
                     .arg(adapter.command())
                     .output()
                     .await;
@@ -335,7 +339,10 @@ impl CliManager {
             return Err("Empty install command".to_string());
         }
 
-        let output = tokio::process::Command::new(&install_cmd[0])
+        let output = tokio::process::Command::new(
+                llm_router::cli_utils::resolve_binary(&install_cmd[0]),
+            )
+            .env("PATH", llm_router::cli_utils::build_path_env())
             .args(&install_cmd[1..])
             .output()
             .await

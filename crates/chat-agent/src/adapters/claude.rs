@@ -294,7 +294,10 @@ impl CliAdapter for ClaudeAdapter {
     }
 
     fn build_command(&self, working_dir: &Path) -> Command {
-        let mut cmd = Command::new("claude");
+        // Use llm-router's resolver so we find `claude` even when launched
+        // from a Tauri/Electron GUI context (where $PATH lacks Homebrew etc.).
+        let mut cmd = Command::new(llm_router::cli_utils::resolve_binary("claude"));
+        cmd.env("PATH", llm_router::cli_utils::build_path_env());
         cmd.args([
             "-p",
             "--output-format", "stream-json",

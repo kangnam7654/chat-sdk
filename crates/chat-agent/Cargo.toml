@@ -11,3 +11,4 @@ description = "Persistent CLI agent session manager: spawns Claude Code / Codex 
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { version = "1", features = ["process", "io-util", "sync", "rt", "macros"] }
+llm-router = { workspace = true }
