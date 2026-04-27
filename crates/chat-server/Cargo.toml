@@ -1,0 +1,21 @@
+[package]
+name = "chat-server"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Axum-based WebSocket + MCP server for the chat module: routes JSON-RPC requests through chat-rpc, broadcasts agent events to subscribers, and exposes an MCP permission-prompt tool."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+rusqlite = { workspace = true }
+uuid = { workspace = true }
+chat-core = { path = "../chat-core" }
+chat-agent = { path = "../chat-agent" }
+chat-rpc = { path = "../chat-rpc" }
+tokio = { version = "1", features = ["sync", "rt", "macros", "net", "time"] }
+axum = { version = "0.8", features = ["ws"] }
+tower-http = { version = "0.6", features = ["cors", "fs"] }
+futures = "0.3"

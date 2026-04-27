@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/chat-core", "crates/chat-agent", "crates/chat-rpc"]
+members = [
+    "crates/chat-core",
+    "crates/chat-agent",
+    "crates/chat-rpc",
+    "crates/chat-server",
+]
 
 [workspace.package]
 version = "0.1.0"
