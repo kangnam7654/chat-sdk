@@ -23,7 +23,10 @@ use chat_core::json_rpc::{JsonRpcError, JsonRpcRequest, JsonRpcResponse};
 use rusqlite::Connection;
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
+pub mod guard;
 pub mod handlers;
+
+pub use guard::{GuardError, MessageGuard};
 
 /// Map of in-flight permission requests waiting for a user decision.
 pub type PendingPermissions = HashMap<String, oneshot::Sender<bool>>;
@@ -41,6 +44,17 @@ pub struct DispatchContext<'a> {
     /// `cli.startSession` / `cli.sendMessage` to mint a fresh
     /// `Arc<dyn AgentEventSink>` for the spawned task.
     pub make_sink: &'a (dyn Fn() -> Arc<dyn AgentEventSink> + Send + Sync),
+    /// Authenticated user id, captured at WS upgrade by an
+    /// [`crate::guard::MessageGuard`]-aware host. `None` for hosts
+    /// that don't auth (Tauri desktop, local-only tools).
+    pub user_id: Option<&'a str>,
+    /// Optional pre-message check. When `Some`, the dispatcher
+    /// invokes it before forwarding `cli.sendMessage` to the
+    /// manager. On `Err`, the call is rejected with a structured
+    /// JSON-RPC error and never reaches the LLM provider. See
+    /// [`crate::guard::MessageGuard`] for typical use cases
+    /// (per-turn billing, rate limiting).
+    pub guard: Option<&'a dyn MessageGuard>,
 }
 
 /// Route a `JsonRpcRequest` to the right handler and wrap the result
