@@ -8,5 +8,6 @@
 //! No async runtime, no Tauri, no network — embed it anywhere.
 
 pub mod conversations;
+pub mod export;
 pub mod json_rpc;
 pub mod migrations;
