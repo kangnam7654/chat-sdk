@@ -5,6 +5,7 @@ members = [
     "crates/chat-agent",
     "crates/chat-rpc",
     "crates/chat-server",
+    "crates/chat",
 ]
 
 [workspace.package]
