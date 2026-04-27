@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 authors = ["Kangnam Kim <kangnam7653@gmail.com>"]
 license = "MIT"
@@ -27,4 +27,4 @@ sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-r
 # prompt sanitization) used by chat-agent's CLI subprocess spawning, and
 # is available for any future non-agent LLM call (title generation,
 # summarization, etc.) across the workspace.
-llm-router = { git = "https://github.com/kangnam7654/llm-router", tag = "v0.5.1" }
+llm-router = { git = "https://github.com/kangnam7654/llm-router", tag = "v0.5.2" }

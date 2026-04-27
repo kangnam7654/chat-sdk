@@ -1,6 +1,6 @@
 {
   "name": "@kangnam/chat-ui",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Reusable React components and JSON-RPC transport for the chat-sdk backend. Pairs with the chat-server crate over WebSocket. Source-only — consumers (Vite, Next, etc.) transpile TSX directly.",
   "license": "MIT",
   "repository": "https://github.com/kangnam7654/chat-sdk",
