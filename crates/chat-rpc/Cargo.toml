@@ -16,3 +16,7 @@ chat-agent = { path = "../chat-agent" }
 tokio = { version = "1", features = ["sync"] }
 dirs = "6"
 uuid = { workspace = true }
+async-trait = { workspace = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }

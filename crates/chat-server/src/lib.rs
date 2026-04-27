@@ -21,8 +21,9 @@ use rusqlite::Connection;
 use tokio::sync::Mutex as AsyncMutex;
 
 use chat_agent::CliManager;
-use chat_rpc::PendingPermissions;
+use chat_rpc::{MessageGuard, PendingPermissions};
 
+pub mod auth;
 pub mod broadcast;
 
 mod mcp;
@@ -30,17 +31,30 @@ mod router;
 mod saver;
 mod ws;
 
+pub use auth::{AuthError, AuthHook, AuthParams, UserContext};
+
 /// Resources the server needs from the host application.
 ///
 /// Each field is `Arc`-wrapped so the server task can hold a 'static
 /// handle. Hosts typically build this once on startup from their own
-/// AppState struct.
+/// AppState struct. The two `*_hook` fields default to `None` —
+/// hosts opt into auth and per-message guarding by setting them.
 pub struct ServerContext {
     pub cli_manager: Arc<AsyncMutex<CliManager>>,
     pub db: Arc<StdMutex<Connection>>,
     pub pending_permissions: Arc<AsyncMutex<PendingPermissions>>,
     pub broadcast_tx: broadcast::BroadcastTx,
     pub enhanced_broadcast_tx: broadcast::EnhancedBroadcastTx,
+    /// Optional WebSocket-upgrade authenticator. When `None`, every
+    /// upgrade is accepted and the dispatch context carries
+    /// `user_id = None`. When `Some`, the upgrade is rejected with
+    /// `401` if the hook returns `Err`.
+    pub auth_hook: Option<Arc<dyn AuthHook>>,
+    /// Optional pre-message check. Called before each
+    /// `cli.sendMessage` is forwarded to the manager. Used by hosts
+    /// that bill per turn or enforce rate limits — see
+    /// [`chat_rpc::MessageGuard`].
+    pub message_guard: Option<Arc<dyn MessageGuard>>,
 }
 
 /// Server-level configuration: bind port, optional static dir, and

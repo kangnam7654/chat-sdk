@@ -1,30 +1,76 @@
 //! WebSocket handler — multiplexes JSON-RPC requests/responses with
 //! broadcast notifications on a single socket per client.
+//!
+//! Authentication, when configured, runs once at upgrade time. The
+//! resulting [`crate::UserContext`] (specifically its `user_id`) is
+//! threaded into every JSON-RPC dispatch so a [`chat_rpc::MessageGuard`]
+//! downstream can use it for billing, rate limits, etc.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::{
     extract::{
         ws::{Message, WebSocket},
-        State, WebSocketUpgrade,
+        Query, State, WebSocketUpgrade,
     },
-    response::IntoResponse,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
 };
 use chat_core::json_rpc::JsonRpcRequest;
 use futures::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
 
+use crate::auth::{AuthParams, UserContext};
 use crate::broadcast::BroadcastSink;
 use crate::ServerContext;
 
 pub(crate) async fn ws_handler(
     ws: WebSocketUpgrade,
     State(ctx): State<Arc<ServerContext>>,
-) -> impl IntoResponse {
-    ws.on_upgrade(|socket| handle_socket(socket, ctx))
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let user_ctx = match resolve_user(&ctx, &query, &headers).await {
+        Ok(uc) => uc,
+        Err(status) => return status.into_response(),
+    };
+
+    ws.on_upgrade(move |socket| handle_socket(socket, ctx, user_ctx))
 }
 
-async fn handle_socket(socket: WebSocket, ctx: Arc<ServerContext>) {
+/// Run the auth hook (if configured) and convert any error into a
+/// 401 response. `Ok(None)` means no hook is set — the connection is
+/// allowed through with no user identity.
+async fn resolve_user(
+    ctx: &ServerContext,
+    query: &HashMap<String, String>,
+    headers: &HeaderMap,
+) -> Result<Option<UserContext>, StatusCode> {
+    let Some(hook) = ctx.auth_hook.as_ref() else {
+        return Ok(None);
+    };
+
+    let header_map: HashMap<String, String> = headers
+        .iter()
+        .filter_map(|(k, v)| Some((k.as_str().to_lowercase(), v.to_str().ok()?.to_string())))
+        .collect();
+    let params = AuthParams {
+        query,
+        headers: &header_map,
+    };
+
+    match hook.authenticate(params).await {
+        Ok(uc) => Ok(Some(uc)),
+        Err(_) => Err(StatusCode::UNAUTHORIZED),
+    }
+}
+
+async fn handle_socket(
+    socket: WebSocket,
+    ctx: Arc<ServerContext>,
+    user: Option<UserContext>,
+) {
     let (mut ws_sender, mut ws_receiver) = socket.split();
 
     // Internal channel: handlers + broadcast forwarders → WS sender.
@@ -64,6 +110,9 @@ async fn handle_socket(socket: WebSocket, ctx: Arc<ServerContext>) {
         }
     });
 
+    // Captured once per socket; cheap `&str` slice on every dispatch.
+    let user_id = user.as_ref().map(|u| u.user_id.clone());
+
     // Main loop: receive JSON-RPC → dispatch via chat-rpc → reply.
     while let Some(Ok(msg)) = ws_receiver.next().await {
         match msg {
@@ -81,6 +130,8 @@ async fn handle_socket(socket: WebSocket, ctx: Arc<ServerContext>) {
                         db: &ctx.db,
                         pending_permissions: &ctx.pending_permissions,
                         make_sink: &make_sink,
+                        user_id: user_id.as_deref(),
+                        guard: ctx.message_guard.as_deref(),
                     };
                     let response = chat_rpc::dispatch(request, dispatch_ctx).await;
                     if let Ok(response_text) = serde_json::to_string(&response) {

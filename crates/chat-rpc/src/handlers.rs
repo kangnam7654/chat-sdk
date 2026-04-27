@@ -89,6 +89,18 @@ pub async fn send_message(
 ) -> RpcResult {
     let p: SendMessageParams = parse_params(params)?;
 
+    // Pre-message guard. Runs BEFORE persistence and BEFORE the
+    // manager so a rejected turn (insufficient funds, rate limit)
+    // leaves no orphan user message in the DB and never bills the
+    // upstream LLM. Skipped when no guard is configured — Tauri /
+    // desktop hosts use this default.
+    if let Some(guard) = ctx.guard {
+        guard
+            .check(ctx.user_id, &p.session_id, &p.message)
+            .await
+            .map_err(JsonRpcError::from)?;
+    }
+
     // Lazy conversation creation + persist user message.
     {
         let db = ctx
@@ -208,4 +220,178 @@ fn parse_params<T: serde::de::DeserializeOwned>(
 ) -> Result<T, JsonRpcError> {
     let value = params.unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
     serde_json::from_value(value).map_err(|e| JsonRpcError::invalid_params(&e.to_string()))
+}
+
+#[cfg(test)]
+mod guard_dispatch_tests {
+    //! End-to-end dispatcher tests that wire a [`MessageGuard`] into
+    //! [`crate::dispatch`] and verify the rejected turn never reaches
+    //! the manager. Uses a stub guard (no real billing) and a fresh
+    //! in-memory rusqlite + empty `CliManager` so the success path
+    //! can fall through to a clean session-not-found error from the
+    //! manager — which proves the guard let the request through.
+
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    use async_trait::async_trait;
+    use chat_agent::{AgentEventSink, CliManager};
+    use rusqlite::Connection;
+    use tokio::sync::Mutex as AsyncMutex;
+
+    use crate::guard::{GuardError, MessageGuard};
+    use crate::{dispatch, DispatchContext, PendingPermissions};
+    use chat_core::json_rpc::JsonRpcRequest;
+
+    struct NullSink;
+    impl AgentEventSink for NullSink {
+        fn emit_message(&self, _msg: chat_agent::UnifiedMessage) {}
+    }
+
+    struct DenyingGuard;
+    #[async_trait]
+    impl MessageGuard for DenyingGuard {
+        async fn check(
+            &self,
+            _user_id: Option<&str>,
+            _session_id: &str,
+            _message: &str,
+        ) -> Result<(), GuardError> {
+            Err(GuardError::InsufficientFunds {
+                required: 10,
+                balance: 3,
+                message: "10P required, you have 3P".into(),
+            })
+        }
+    }
+
+    struct AllowingGuard;
+    #[async_trait]
+    impl MessageGuard for AllowingGuard {
+        async fn check(
+            &self,
+            _user_id: Option<&str>,
+            _session_id: &str,
+            _message: &str,
+        ) -> Result<(), GuardError> {
+            Ok(())
+        }
+    }
+
+    fn fresh_db() -> Arc<StdMutex<Connection>> {
+        let mut conn = Connection::open_in_memory().unwrap();
+        chat_core::migrations::run(&mut conn).unwrap();
+        Arc::new(StdMutex::new(conn))
+    }
+
+    fn make_request(message: &str) -> JsonRpcRequest {
+        serde_json::from_value(serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "cli.sendMessage",
+            "params": {
+                "sessionId": "no-such-session",
+                "message": message,
+            }
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn guard_rejection_short_circuits_with_structured_error() {
+        let cli_manager = AsyncMutex::new(CliManager::new());
+        let db = fresh_db();
+        let pending: AsyncMutex<PendingPermissions> = AsyncMutex::new(Default::default());
+        let make_sink = || -> Arc<dyn AgentEventSink> { Arc::new(NullSink) };
+        let guard = DenyingGuard;
+
+        let ctx = DispatchContext {
+            cli_manager: &cli_manager,
+            db: &db,
+            pending_permissions: &pending,
+            make_sink: &make_sink,
+            user_id: Some("u-1"),
+            guard: Some(&guard),
+        };
+
+        let resp = dispatch(make_request("hi"), ctx).await;
+        let err = resp.error.expect("guard should have rejected");
+        assert_eq!(err.code, GuardError::CODE_INSUFFICIENT_FUNDS);
+        let data = err.data.expect("structured detail");
+        assert_eq!(data["required"], 10);
+        assert_eq!(data["balance"], 3);
+
+        // Critical: the rejected turn left no orphan user message in
+        // the DB. (The handler persists the user row only AFTER the
+        // guard passes — see handlers.rs.)
+        let conn = db.lock().unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0, "guard rejection must not persist user turn");
+    }
+
+    #[tokio::test]
+    async fn allowing_guard_lets_request_reach_manager() {
+        let cli_manager = AsyncMutex::new(CliManager::new());
+        let db = fresh_db();
+        let pending: AsyncMutex<PendingPermissions> = AsyncMutex::new(Default::default());
+        let make_sink = || -> Arc<dyn AgentEventSink> { Arc::new(NullSink) };
+        let guard = AllowingGuard;
+
+        let ctx = DispatchContext {
+            cli_manager: &cli_manager,
+            db: &db,
+            pending_permissions: &pending,
+            make_sink: &make_sink,
+            user_id: Some("u-1"),
+            guard: Some(&guard),
+        };
+
+        let resp = dispatch(make_request("hi"), ctx).await;
+        // Guard allowed the call. Manager has no registered session,
+        // so we expect SOME error — but NOT a guard error code. The
+        // handler will have persisted the user turn before the
+        // manager lookup failed.
+        let err = resp.error.expect("manager should have errored");
+        assert_ne!(err.code, GuardError::CODE_INSUFFICIENT_FUNDS);
+        assert_ne!(err.code, GuardError::CODE_UNAUTHORIZED);
+        assert_ne!(err.code, GuardError::CODE_RATE_LIMITED);
+
+        // Persistence happened — verifies the guard ran BEFORE
+        // persistence and ALLOWED the flow to continue.
+        let conn = db.lock().unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn no_guard_skips_check_entirely() {
+        let cli_manager = AsyncMutex::new(CliManager::new());
+        let db = fresh_db();
+        let pending: AsyncMutex<PendingPermissions> = AsyncMutex::new(Default::default());
+        let make_sink = || -> Arc<dyn AgentEventSink> { Arc::new(NullSink) };
+
+        let ctx = DispatchContext {
+            cli_manager: &cli_manager,
+            db: &db,
+            pending_permissions: &pending,
+            make_sink: &make_sink,
+            user_id: None,
+            guard: None,
+        };
+
+        // Same as the allowing-guard case — no rejection should
+        // appear, persistence runs, manager lookup fails downstream.
+        let resp = dispatch(make_request("hi"), ctx).await;
+        let err = resp.error.expect("manager should have errored");
+        assert_ne!(err.code, GuardError::CODE_INSUFFICIENT_FUNDS);
+
+        let conn = db.lock().unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+    }
 }
