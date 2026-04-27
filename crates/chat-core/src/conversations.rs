@@ -1,54 +1,20 @@
+//! Legacy rusqlite free-function API — kept for chat-rpc / chat-server
+//! / kangnam-client compatibility while they migrate to the
+//! [`crate::Storage`] trait. New code should depend on the trait
+//! instead; the [`SqliteStorage`](crate::sqlite_storage::SqliteStorage)
+//! impl wraps these same SQL statements.
+
 #![allow(dead_code)]
 
 use rusqlite::{params, Connection};
-use serde::{Deserialize, Serialize};
-use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Conversation {
-    pub id: String,
-    pub title: String,
-    pub cli_provider: String,
-    pub model: Option<String>,
-    pub pinned: i64,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Message {
-    pub id: String,
-    pub conversation_id: String,
-    pub role: String,
-    pub content: String,
-    pub tool_use_id: Option<String>,
-    pub tool_name: Option<String>,
-    pub tool_args: Option<String>,
-    pub token_count: Option<i64>,
-    pub attachments: Option<String>,
-    pub created_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SearchResult {
-    #[serde(rename = "messageId")]
-    pub message_id: String,
-    #[serde(rename = "conversationId")]
-    pub conversation_id: String,
-    #[serde(rename = "conversationTitle")]
-    pub conversation_title: String,
-    pub content: String,
-    pub role: String,
-    #[serde(rename = "createdAt")]
-    pub created_at: i64,
-}
+// Re-export the domain types from the shared module so the legacy
+// path `chat_core::conversations::Conversation` continues to resolve.
+pub use crate::types::{Conversation, Message, SearchResult};
 
 fn now_ts() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+    crate::storage::now_ts()
 }
 
 pub fn list_conversations(conn: &Connection) -> Result<Vec<Conversation>, rusqlite::Error> {
@@ -152,24 +118,9 @@ pub fn auto_title_if_needed(
         if conv.title != "New Chat" {
             return Ok(());
         }
-        let trimmed = user_message.trim();
-        if trimmed.is_empty() {
-            return Ok(());
+        if let Some(title) = crate::storage::derive_auto_title(user_message) {
+            update_title(conn, conversation_id, &title)?;
         }
-        let first_line = trimmed.lines().next().unwrap_or(trimmed);
-        let title = if first_line.len() > 40 {
-            format!(
-                "{}…",
-                &first_line[..first_line
-                    .char_indices()
-                    .nth(40)
-                    .map(|(i, _)| i)
-                    .unwrap_or(first_line.len())]
-            )
-        } else {
-            first_line.to_string()
-        };
-        update_title(conn, conversation_id, &title)?;
     }
     Ok(())
 }
